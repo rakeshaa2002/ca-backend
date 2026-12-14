@@ -1,5 +1,7 @@
-// First-time setup, safe to run again: .env with random secrets, the database in your own PostgreSQL, and the super admin.
-// The PostgreSQL password you type is used once, to create the database, and is not saved.
+// First-time setup, safe to run again: .env with random secrets, PostgreSQL in Docker with the database, and the super admin.
+// With an empty DB_ADMIN_PASSWORD in .env it uses a PostgreSQL installed on this computer instead, and asks for its admin
+// password, which is used once to create the database and is not saved.
+import { spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline/promises'
@@ -21,8 +23,9 @@ async function askHidden(question: string) {
 }
 
 async function createDatabase({ user, password, database }: { user: string; password: string; database: string }, url: URL) {
-  const as = await ask('PostgreSQL admin user [postgres]: ') || 'postgres'
-  const admin = new pg.Client({ host: url.hostname, port: Number(url.port), user: as, password: await askHidden(`Password for "${as}" (typing is hidden): `), database: 'postgres' })
+  const docker = process.env.DB_ADMIN_PASSWORD
+  const as = docker ? 'postgres' : await ask('PostgreSQL admin user [postgres]: ') || 'postgres'
+  const admin = new pg.Client({ host: url.hostname, port: Number(url.port), user: as, password: docker || await askHidden(`Password for "${as}" (typing is hidden): `), database: 'postgres' })
   await admin.connect()
   try {
     const role = (await admin.query('SELECT 1 FROM pg_roles WHERE rolname = $1', [user])).rowCount
@@ -43,6 +46,7 @@ try {
   try {
     writeFileSync(here('.env'), readFileSync(here('.env.example'), 'utf8')
       .replace(/^DB_PASSWORD=$/m, `DB_PASSWORD=${randomBytes(24).toString('hex')}`)
+      .replace(/^DB_ADMIN_PASSWORD=$/m, `DB_ADMIN_PASSWORD=${randomBytes(24).toString('hex')}`)
       .replace(/^APP_ENCRYPTION_KEY=$/m, `APP_ENCRYPTION_KEY=${randomBytes(32).toString('hex')}`)
       .replace(/^JWT_SECRET=$/m, `JWT_SECRET=${randomBytes(32).toString('hex')}`), { flag: 'wx', mode: 0o600 })
     console.log('Created .env')
@@ -51,6 +55,11 @@ try {
   const env = readFileSync(here('.env'), 'utf8')
   if (!/^JWT_SECRET=./m.test(env)) { writeFileSync(here('.env'), `${env.replace(/^JWT_SECRET=.*\r?\n?/m, '').trimEnd()}\n\nJWT_SECRET=${randomBytes(32).toString('hex')}\n`); console.log('Added JWT_SECRET to .env') }
   process.loadEnvFile(here('.env'))
+
+  if (process.env.DB_ADMIN_PASSWORD && !process.env.DATABASE_URL) {
+    console.log('Starting PostgreSQL in Docker (the first time downloads it)')
+    if (spawnSync('docker', ['compose', 'up', '-d', '--wait', 'db'], { cwd: here('.'), stdio: 'inherit' }).status !== 0) throw new Error('Docker could not start the database. Open Docker Desktop, wait until it is running, then run this again')
+  }
 
   const config = loadConfig(), url = new URL(config.databaseUrl)
   const target = { user: decodeURIComponent(url.username), password: decodeURIComponent(url.password), database: url.pathname.slice(1) }

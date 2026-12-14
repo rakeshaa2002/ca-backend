@@ -1,4 +1,4 @@
-// The vector database: Qdrant in Docker (docker-compose.yml at the repository root), over its REST API.
+// The vector database: Qdrant in Docker (docker-compose.yml), over its REST API.
 // One collection holds every firm's chunks; every search and listing is filtered by the firm, so firms never mix.
 import { ApiError } from '../errors.ts'
 
@@ -19,7 +19,7 @@ export function qdrant({ url, key, collection, dims, fetch: send = fetch }: { ur
     let res: Response
     try {
       res = await send(base + path, { method, headers: { 'content-type': 'application/json', ...(key ? { 'api-key': key } : {}) }, body: body && JSON.stringify(body), signal: AbortSignal.timeout(15000) })
-    } catch { throw new ApiError('UNAVAILABLE', 'The knowledge database is not running. Start it with "docker compose up -d" in the project folder.') }
+    } catch { throw new ApiError('UNAVAILABLE', 'The knowledge database is not running. Start it with "docker compose up -d" in the backend folder.') }
     const json: any = await res.json().catch(() => null)
     if (res.status === 404 && method === 'GET' && !path) return null
     if (!res.ok) { console.error(`[assistant] Qdrant ${method} ${path || '/'} failed with HTTP ${res.status}: ${json?.status?.error || ''}`); throw new ApiError('UNAVAILABLE', 'The knowledge database refused the request.') }

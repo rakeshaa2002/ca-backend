@@ -83,7 +83,7 @@ export function createAssistant({ spaces, llm, store, model }: { spaces: Spaces;
   return {
     async status() {
       if (!llm) return { on: false, reason: 'GEMINI_API_KEY is not set in backend/.env' }
-      if (!store || !await store.ready()) return { on: false, reason: 'The knowledge database is not running. Start it with "docker compose up -d".' }
+      if (!store || !await store.ready()) return { on: false, reason: 'The knowledge database is not running. Start it with "docker compose up -d" in the backend folder.' }
       return { on: true }
     },
     async ask(user, question, history) {

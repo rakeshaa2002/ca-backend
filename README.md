@@ -12,18 +12,19 @@ One super admin adds companies. Each company's managing partner adds their own s
 
 ## First time
 
-Written in TypeScript, which Node runs directly (no build step). Needs Node 22.18 or newer and PostgreSQL running on this computer. In `backend/`:
+Written in TypeScript, which Node runs directly (no build step). Needs Node 22.18 or newer and Docker Desktop, running. In `backend/`:
 
 ```bash
 npm install
-npm run setup     # creates .env and the databases, then your super admin and their sign-in link
+npm run setup     # creates .env, starts PostgreSQL in Docker, then your super admin and their sign-in link
 ```
 
-Setup asks for the PostgreSQL admin password, uses it once and does not save it. It is safe to run again.
+It is safe to run again. To use a PostgreSQL installed on this computer instead of Docker, set its port in `DB_PORT` and empty `DB_ADMIN_PASSWORD` in `.env`, then run it again: it asks for the PostgreSQL admin password once and does not save it.
 
 ## Every day
 
 ```bash
+cd backend  && docker compose up -d   # the databases; they also start by themselves with Docker Desktop
 cd backend  && npm run dev      # API on http://localhost:4000; each request shows on one line here
 cd frontend && npm run dev      # app on http://localhost:5173 (second terminal)
 ```
@@ -42,7 +43,7 @@ cd frontend && npm run dev      # app on http://localhost:5173 (second terminal)
 | Create the super admin, if setup did not | `npm run cli -- create-admin --name "Your name" --email you@company.com` |
 | Super admin locked out (add `--mfa` for a lost phone) | `npm run cli -- reset-access --email you@company.com` |
 | A separate demo company with the app's sample data and a sign-in for each sample person (one password, default `IyerMenon@2026`, `.demo` emails) | `npm run cli -- demo-firm [--name "…"] [--password "…"]` |
-| Start or stop the Practice Assistant's vector database (Qdrant in Docker, from the repository root) | `docker compose up -d` / `docker compose stop` (root `npm run dev` starts it) |
+| Start or stop the databases (PostgreSQL and the Assistant's Qdrant) | `docker compose up -d` / `docker compose stop` (root `npm run dev` starts them) |
 | Fill that demo company again with today's sample data (after a seed change, or before a demo); sign-ins and passwords stay, `--password` changes them all | `npm run cli -- demo-firm --refresh [--name "…"] [--password "…"]` |
 
 Back up `.env`: without `APP_ENCRYPTION_KEY`, everyone must set up their authenticator again. `JWT_SECRET` signs the sign-in tokens; `npm run setup` adds it to an older `.env`.
@@ -119,7 +120,7 @@ Open companies are kept in memory, and the time zone is India unless `TZ` is set
 
 Staff ask the Assistant how the firm does something, and it answers from the firm's own knowledge base (Knowledge & Training), naming the articles it used.
 
-1. **Vector database:** Qdrant in Docker (`docker-compose.yml` at the repository root, `127.0.0.1:6333`). Its data stays in the `qdrant` Docker volume.
+1. **Vector database:** Qdrant in Docker (`docker-compose.yml`, `127.0.0.1:6333`). Its data stays in the `qdrant` Docker volume.
 2. **Indexing:** before each question, the firm's articles are cut into chunks and compared with what Qdrant holds. Only new or changed chunks are sent to Gemini for embeddings (`gemini-embedding-001`), and deleted ones are removed.
 3. **Answering:** the question is embedded, the closest chunks that this person may see in this firm are found, and Gemini writes the answer from those chunks only. When nothing is close enough, the reply says the knowledge base does not cover it, and Gemini is not called.
 
@@ -130,6 +131,30 @@ Staff ask the Assistant how the firm does something, and it answers from the fir
 | `QDRANT_URL` | Default `http://127.0.0.1:6333`. Set `QDRANT_API_KEY` too when Qdrant is not on the same computer. |
 
 On the free tier Google may keep and use what it is sent. So PAN, GSTIN, Aadhaar, IFSC, account and mobile numbers and email addresses are replaced with placeholders first (`src/rag/redact.ts`), and client records and firm memory are not sent at all. Each person can ask 30 questions in 15 minutes.
+
+## On Render
+
+`render.yaml` in the project root sets up the free plan: one web service that serves the website and the API at the same address, and a PostgreSQL database. Docker is not used there: free services have no disk, so a database in a container would lose its data at every restart.
+
+**The free plan is for demos only.** The database stops after 30 days, is deleted 14 days later and has no backups. The site sleeps after 15 minutes without visitors and takes about a minute to wake, so open it before a demo. Free services cannot send email: the app shows each sign-in link to pass on yourself.
+
+1. In Render: **New → Blueprint**, choose this repository, **Apply**. The first build takes a few minutes.
+2. Open the database's page, copy the **External Database URL**, and on your own computer make `backend/.env.render` (git ignores it):
+
+   ```
+   DATABASE_URL=the External Database URL
+   APP_URL=https://your-service.onrender.com
+   ```
+3. Still on your computer, in `backend/`:
+
+   ```bash
+   npm run cli:render -- create-admin --name "Your name" --email you@company.com   # prints your sign-in link
+   npm run cli:render -- demo-firm --password "a new password"                       # the demo company; choose your own password, the default is public
+   ```
+
+Before each demo, `npm run cli:render -- demo-firm --refresh` fills the demo company with that day's sample data. For the Assistant's knowledge answers, add `GEMINI_API_KEY`, `QDRANT_URL` and `QDRANT_API_KEY` (Qdrant Cloud) in the service's Environment tab.
+
+For real clients, change both `plan: free` lines to paid plans first. Then email works too.
 
 ## Security rules
 
@@ -146,4 +171,4 @@ On the free tier Google may keep and use what it is sent. So PAN, GSTIN, Aadhaar
 - The cookies are SameSite=Strict, so the app and API must share a domain, such as `app.firm.com` and `api.firm.com`. The GitHub Pages copy stays the demo.
 - Staff who join through the joining form get their email and a first password by email (`firstPassword()`); they can change it after signing in. For staff added in Settings, pass the link to the person yourself. Client invites are emailed once SMTP is set.
 - Move the Gemini key to a paid Google Cloud project before real firms use the Assistant: paid-tier requests are not used to train Google's models. Give Qdrant an API key (`QDRANT__SERVICE__API_KEY` in docker-compose.yml and `QDRANT_API_KEY` here) if it runs on another machine.
-- Set passwords on PostgreSQL itself and set up database backups. They now hold all client data and files.
+- Set up database backups: PostgreSQL holds all client data and files. From Docker: `docker compose exec -T db pg_dump -U postgres -Fc ca_firm > backup.dump`. `docker compose down -v` deletes everything.

@@ -2,7 +2,12 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { BASE_ROLES } from '../../frontend/src/domain/rbac.ts'
 import { ROLES, STAFF_ROLES, can } from '../src/rbac.ts'
-import { loadConfig } from '../src/config.ts'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createApp } from '../src/app.ts'
+import { databaseUrl, loadConfig } from '../src/config.ts'
 import * as X from '../src/crypto.ts'
 
 test('roles match the React app', () => {
@@ -41,4 +46,35 @@ test('weak settings stop the server', () => {
   assert.throws(() => loadConfig({ DB_PASSWORD: 'x', APP_ENCRYPTION_KEY: 'abcd' }), /64 hex/)
   assert.equal(loadConfig({ DB_PASSWORD: 'x', APP_ENCRYPTION_KEY: 'a'.repeat(64), JWT_SECRET: 'b'.repeat(64) }).cookieSecure, true)
   assert.throws(() => loadConfig({ DB_PASSWORD: 'x', APP_ENCRYPTION_KEY: 'a'.repeat(64) }), /JWT_SECRET/)
+})
+test('settings on Render: its own keys, address and database', () => {
+  const secret = Buffer.alloc(32, 7).toString('base64')
+  const on = { APP_ENCRYPTION_KEY: secret, JWT_SECRET: secret, DATABASE_URL: 'postgresql://u:p@dpg-a/ca_firm', RENDER_EXTERNAL_URL: 'https://x.onrender.com', SERVE_APP: 'true' }
+  const c = loadConfig(on)
+  assert.deepEqual(c.encryptionKey, Buffer.alloc(32, 7))
+  assert.deepEqual(c.corsOrigins, ['https://x.onrender.com'])
+  assert.match(c.webDir, /frontend[\\/]dist$/)
+  assert.equal(c.databaseUrl, on.DATABASE_URL) // inside Render, as given
+  const outside = 'postgresql://u:p@dpg-a.singapore-postgres.render.com/ca_firm'
+  assert.equal(databaseUrl({ DATABASE_URL: outside }), `${outside}?sslmode=require`)
+  assert.equal(databaseUrl({ DATABASE_URL: `${outside}?sslmode=verify-full` }), `${outside}?sslmode=verify-full`)
+  assert.equal(loadConfig({ DB_PASSWORD: 'x', APP_ENCRYPTION_KEY: secret, JWT_SECRET: secret }).webDir, '') // off everywhere else
+})
+test('one server can answer for the website and the API', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'web-')); mkdirSync(join(dir, 'assets'))
+  writeFileSync(join(dir, 'index.html'), '<title>app</title>'); writeFileSync(join(dir, 'assets', 'a-1.js'), '1')
+  const config = { ...loadConfig({ DB_PASSWORD: 'x', APP_ENCRYPTION_KEY: 'a'.repeat(64), JWT_SECRET: 'b'.repeat(64) }), webDir: dir, logRequests: false }
+  const server = createApp({ db: {} as any, config }).listen(0, '127.0.0.1')
+  await new Promise((ok) => server.once('listening', ok))
+  const get = (path: string) => fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}${path}`)
+  try {
+    const page = await get('/'), file = await get('/assets/a-1.js'), api = await get('/api/v1/none'), up = await get('/..%2f..%2fpackage.json')
+    assert.match(await page.text(), /app/)
+    assert.equal(page.headers.get('cache-control'), 'no-cache')
+    assert.match(page.headers.get('content-security-policy')!, /frame-ancestors 'none'/)
+    assert.match(file.headers.get('cache-control')!, /immutable/)
+    assert.equal(api.status, 404)
+    assert.match(api.headers.get('content-security-policy')!, /default-src 'none'/)
+    assert.ok(up.status >= 400)
+  } finally { server.close(); rmSync(dir, { recursive: true }) }
 })

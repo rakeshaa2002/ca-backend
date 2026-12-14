@@ -1,6 +1,6 @@
 // Command line for the super admin: the first account, and a way back in. Firms are added in the app.
 import { parseArgs } from 'node:util'
-import { loadConfig } from './config.ts'
+import { databaseUrl } from './config.ts'
 import { createDb, migrate } from './db.ts'
 import { audit, lockUser, resetAccess } from './accounts.ts'
 import { createAdmin, signInLink } from './admin.ts'
@@ -41,9 +41,9 @@ let db: Db | undefined
 try {
   const { positionals: [command = ''], values } = parseArgs({ allowPositionals: true, options: { name: { type: 'string' }, email: { type: 'string' }, mfa: { type: 'boolean' }, password: { type: 'string' }, refresh: { type: 'boolean' } } })
   if (Object.hasOwn(COMMANDS, command)) {
-    const { databaseUrl } = loadConfig()
-    await migrate(databaseUrl)
-    db = createDb(databaseUrl)
+    const url = databaseUrl()
+    await migrate(url)
+    db = createDb(url)
     await COMMANDS[command](db, values)
   } else {
     console.log(HELP)

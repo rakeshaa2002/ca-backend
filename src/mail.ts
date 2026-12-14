@@ -2,6 +2,7 @@
 // Without SMTP_HOST nothing is sent, and the app shows the link to pass on by hand.
 import nodemailer from 'nodemailer'
 import type { Transporter } from 'nodemailer'
+import { appUrl } from './config.ts'
 
 type Mail = { to: string; subject: string; text: string; html?: string; fromName?: string }
 let transport: Transporter | null = null
@@ -29,7 +30,7 @@ export async function sendMail({ to, subject, text, html, fromName }: Mail): Pro
 
 const esc = (s: unknown) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 
-export const appUrl = () => process.env.APP_URL || 'http://localhost:5173'
+export { appUrl }
 // For an email that goes out after a change is saved. A failed one does not undo the change: the link is shown instead.
 export async function tryMail(mail: Mail): Promise<{ emailed: boolean; emailError?: string }> {
   try { return { emailed: await sendMail(mail) } } catch (e) {

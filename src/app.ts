@@ -26,6 +26,14 @@ export function createApp({ db, config, ai }: { db: Db; config: Config; ai?: { l
   app.set('trust proxy', config.trustProxy)
   if (config.logRequests) app.use(logRequests)
 
+  // The built app, when this server also answers for the website. It comes first, so the API's strict headers do not apply to it.
+  if (config.webDir) app.use(express.static(config.webDir, {
+    setHeaders: (res, file) => {
+      res.set({ 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': "frame-ancestors 'none'; base-uri 'self'; object-src 'none'", 'Cache-Control': /[\\/]assets[\\/]/.test(file) ? 'public, max-age=31536000, immutable' : 'no-cache' }) // file names in assets/ change with their content
+      if (config.cookieSecure) res.set('Strict-Transport-Security', 'max-age=31536000')
+    },
+  }))
+
   app.use((req, res, next) => {
     res.set({ 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'", 'Referrer-Policy': 'no-referrer' })
     if (config.cookieSecure) res.set('Strict-Transport-Security', 'max-age=31536000')
